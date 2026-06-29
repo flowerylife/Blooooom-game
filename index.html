@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bloom</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;1,300&family=Lato:wght@100;300&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #f7f0e8;
+    overflow: hidden;
+    width: 100vw;
+    height: 100vh;
+    font-family: 'Lato', sans-serif;
+    font-weight: 100;
+  }
+
+  #canvas-bg {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 0;
+  }
+
+  #canvas-main {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 1;
+    cursor: crosshair;
+  }
+
+  #canvas-fx {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  #ui {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    z-index: 3;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  #title {
+    margin-top: 32px;
+    font-family: 'Cormorant Garamond', serif;
+    font-style: italic;
+    font-weight: 300;
+    font-size: 2.6rem;
+    color: #6b5b4e;
+    opacity: 0.7;
+    letter-spacing: 0.18em;
+    animation: fadeIn 2s ease forwards;
+  }
+
+  #hint {
+    margin-top: 10px;
+    font-size: 0.72rem;
+    letter-spacing: 0.22em;
+    color: #a89080;
+    opacity: 0;
+    animation: fadeIn 2s ease 1.2s forwards;
+    text-transform: uppercase;
+  }
+
+  #bloom-count {
+    position: fixed;
+    bottom: 30px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-family: 'Cormorant Garamond', serif;
+    font-style: italic;
+    font-size: 1rem;
+    color: #9c7c6e;
+    opacity: 0.6;
+    letter-spacing: 0.15em;
+    transition: opacity 0.5s;
+  }
+
+  #controls {
+    position: fixed;
+    bottom: 28px;
+    right: 36px;
+    display: flex;
+    gap: 14px;
+    pointer-events: all;
+    align-items: center;
+  }
+
+  .ctrl-btn {
+    background: none;
+    border: 1px solid #c4a898;
+    color: #9c7c6e;
+    font-family: 'Lato', sans-serif;
+    font-weight: 300;
+    font-size: 0.68rem;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    padding: 7px 16px;
+    cursor: pointer;
+    transition: all 0.3s;
+    border-radius: 2px;
+  }
+
+  .ctrl-btn:hover {
+    background: #c4a898;
+    color: #f7f0e8;
+  }
+
+  #color-picker {
+    position: fixed;
+    bottom: 28px;
+    left: 36px;
+    display: flex;
+    gap: 10px;
+    pointer-events: all;
+    align-items: center;
+  }
+
+  .color-dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    cursor: pointer;
+    border: 2px solid transparent;
+    transition: all 0.2s;
+    opacity: 0.7;
+  }
+
+  .color-dot:hover, .color-dot.active {
+    opacity: 1;
+    border-color: #6b5b4e;
+    transform: scale(1.2);
+  }
+
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="canvas-bg"></canvas>
+<canvas id="canvas-main"></canvas>
+<canvas id="canvas-fx"></canvas>
+
+<div id="ui">
+  <div id="title">bloom</div>
+  <div id="hint">draw to let rivers flow · flowers bloom where paths cross</div>
+</div>
+
+<div id="bloom-count">0 blooms</div>
+
+<div id="color-picker">
+  <div class="color-dot active" data-color="rose" style="background:#d4849a;" title="Rose"></div>
+  <div class="color-dot" data-color="sage" style="background:#7aac8c;" title="Sage"></div>
+  <div class="color-dot" data-color="sky" style="background:#7aabcc;" title="Sky"></div>
+  <div class="color-dot" data-color="amber" style="background:#d4a574;" title="Amber"></div>
+  <div class="color-dot" data-color="lavender" style="background:#a08dcc;" title="Lavender"></div>
+</div>
+
+<div id="controls">
+  <button class="ctrl-btn" id="btn-clear">Clear</button>
+  <button class="ctrl-btn" id="btn-save">Save</button>
+</div>
+
+<script>
+const bgCanvas = document.getElementById('canvas-bg');
+const mainCanvas = document.getElementById('canvas-main');
+const fxCanvas = document.getElementById('canvas-fx');
+const bgCtx = bgCanvas.getContext('2d');
+const ctx = mainCanvas.getContext('2d');
+const fxCtx = fxCanvas.getContext('2d');
+
+const W = () => window.innerWidth;
+const H = () => window.innerHeight;
+
+function resize() {
+  [bgCanvas, mainCanvas, fxCanvas].forEach(c => {
+    c.width = W(); c.height = H();
+  });
+  drawBackground();
+}
+
+// Color palettes
+const palettes = {
+  rose:     { river: 'rgba(212,132,154,', flower: ['#e8a0b4','#f2c4d0','#c86080','#f7d6de','#b04060'] },
+  sage:     { river: 'rgba(122,172,140,', flower: ['#9acca8','#c4e4cc','#4a9460','#d8f0dc','#2a7040'] },
+  sky:      { river: 'rgba(122,171,204,', flower: ['#9ac4e8','#c4dff4','#4a80b0','#d4ecf8','#2060a0'] },
+  amber:    { river: 'rgba(212,165,116,', flower: ['#e8c090','#f4dab8','#c08030','#f8ead0','#9a6020'] },
+  lavender: { river: 'rgba(160,141,204,', flower: ['#c0b0e4','#dcd4f4','#8060c0','#ece8f8','#6040a0'] },
+};
+
+let currentColor = 'rose';
+let bloomCount = 0;
+let isDrawing = false;
+let paths = []; // [{points, color}]
+let currentPath = null;
+let flowers = [];
+let particles = [];
+let animFrame;
+
+// Spatial grid for intersection detection
+const GRID = 30;
+let grid = {}; // key -> [{pathIdx, segIdx}]
+
+function gridKey(x, y) {
+  return `${Math.floor(x/GRID)},${Math.floor(y/GRID)}`;
+}
+
+function drawBackground() {
+  const grad = bgCtx.createRadialGradient(W()*0.5, H()*0.45, 0, W()*0.5, H()*0.5, Math.max(W(),H())*0.75);
+  grad.addColorStop(0, '#faf5ee');
+  grad.addColorStop(0.5, '#f4ebe0');
+  grad.addColorStop(1, '#ede0d2');
+  bgCtx.fillStyle = grad;
+  bgCtx.fillRect(0, 0, W(), H());
+
+  // Subtle paper grain
+  for (let i = 0; i < 4000; i++) {
+    bgCtx.fillStyle = `rgba(${Math.random()>0.5?180:120},${Math.random()>0.5?160:100},${Math.random()>0.5?130:80},${Math.random()*0.04})`;
+    bgCtx.fillRect(Math.random()*W(), Math.random()*H(), 1.5, 1.5);
+  }
+}
+
+function drawRiver(points, color, alpha=1) {
+  if (points.length < 2) return;
+  const pal = palettes[color];
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Outer glow pass
+  ctx.globalAlpha = 0.18 * alpha;
+  ctx.strokeStyle = pal.river + '0.6)';
+  ctx.lineWidth = 14;
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) {
+    const mx = (points[i-1].x + points[i].x) / 2;
+    const my = (points[i-1].y + points[i].y) / 2;
+    ctx.quadraticCurveTo(points[i-1].x, points[i-1].y, mx, my);
+  }
+  ctx.stroke();
+
+  // Main river
+  ctx.globalAlpha = 0.55 * alpha;
+  ctx.strokeStyle = pal.river + '0.85)';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) {
+    const mx = (points[i-1].x + points[i].x) / 2;
+    const my = (points[i-1].y + points[i].y) / 2;
+    ctx.quadraticCurveTo(points[i-1].x, points[i-1].y, mx, my);
+  }
+  ctx.stroke();
+
+  // Inner highlight
+  ctx.globalAlpha = 0.35 * alpha;
+  ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) {
+    const mx = (points[i-1].x + points[i].x) / 2;
+    const my = (points[i-1].y + points[i].y) / 2;
+    ctx.quadraticCurveTo(points[i-1].x, points[i-1].y, mx, my);
+  }
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawFlower(f) {
+  const { x, y, color, size, age, maxAge, petals } = f;
+  const progress = Math.min(age / 60, 1);
+  const s = size * easeOut(progress);
+  const pal = palettes[color];
+  const cols = pal.flower;
+
+  fxCtx.save();
+  fxCtx.translate(x, y);
+
+  // Petals
+  for (let p = 0; p < petals; p++) {
+    const angle = (p / petals) * Math.PI * 2 + f.rotation;
+    const px = Math.cos(angle) * s * 0.55;
+    const py = Math.sin(angle) * s * 0.55;
+    const col = cols[p % cols.length];
+
+    fxCtx.save();
+    fxCtx.rotate(angle);
+    fxCtx.globalAlpha = 0.75 * progress;
+
+    const grad = fxCtx.createRadialGradient(0, s*0.3, 0, 0, s*0.3, s*0.5);
+    grad.addColorStop(0, col);
+    grad.addColorStop(1, col + '00');
+    fxCtx.fillStyle = grad;
+
+    fxCtx.beginPath();
+    fxCtx.ellipse(0, s * 0.32, s * 0.18, s * 0.38, 0, 0, Math.PI * 2);
+    fxCtx.fill();
+    fxCtx.restore();
+  }
+
+  // Center
+  fxCtx.globalAlpha = 0.9 * progress;
+  const cGrad = fxCtx.createRadialGradient(0, 0, 0, 0, 0, s * 0.22);
+  cGrad.addColorStop(0, '#fff8ee');
+  cGrad.addColorStop(0.5, cols[0]);
+  cGrad.addColorStop(1, cols[2] || cols[0]);
+  fxCtx.fillStyle = cGrad;
+  fxCtx.beginPath();
+  fxCtx.arc(0, 0, s * 0.22, 0, Math.PI * 2);
+  fxCtx.fill();
+
+  fxCtx.restore();
+}
+
+function spawnParticles(x, y, color) {
+  const pal = palettes[color];
+  for (let i = 0; i < 18; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 0.5 + Math.random() * 2.5;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 1.5,
+      life: 1,
+      decay: 0.012 + Math.random() * 0.018,
+      size: 2 + Math.random() * 4,
+      color: pal.flower[Math.floor(Math.random() * pal.flower.length)],
+    });
+  }
+}
+
+function easeOut(t) {
+  return 1 - Math.pow(1 - t, 3);
+}
+
+// Intersection detection
+function segmentsIntersect(p1, p2, p3, p4) {
+  const d1x = p2.x - p1.x, d1y = p2.y - p1.y;
+  const d2x = p4.x - p3.x, d2y = p4.y - p3.y;
+  const cross = d1x * d2y - d1y * d2x;
+  if (Math.abs(cross) < 1e-8) return null;
+  const t = ((p3.x - p1.x) * d2y - (p3.y - p1.y) * d2x) / cross;
+  const u = ((p3.x - p1.x) * d1y - (p3.y - p1.y) * d1x) / cross;
+  if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+    return { x: p1.x + t * d1x, y: p1.y + t * d1y };
+  }
+  return null;
+}
+
+function checkIntersections(newPath) {
+  const np = newPath.points;
+  if (np.length < 2) return;
+  const lastSeg = { a: np[np.length-2], b: np[np.length-1] };
+
+  // Check against all previous paths
+  for (let pi = 0; pi < paths.length; pi++) {
+    const other = paths[pi];
+    if (other === newPath) continue;
+    const op = other.points;
+    for (let si = 1; si < op.length; si++) {
+      const pt = segmentsIntersect(lastSeg.a, lastSeg.b, op[si-1], op[si]);
+      if (pt) {
+        // Check not too close to existing flowers
+        const tooClose = flowers.some(f => Math.hypot(f.x - pt.x, f.y - pt.y) < 25);
+        if (!tooClose) {
+          spawnFlower(pt.x, pt.y, newPath.color);
+        }
+      }
+    }
+  }
+}
+
+function spawnFlower(x, y, color) {
+  flowers.push({
+    x, y, color,
+    size: 28 + Math.random() * 20,
+    age: 0,
+    maxAge: Infinity,
+    petals: 5 + Math.floor(Math.random() * 4),
+    rotation: Math.random() * Math.PI * 2,
+  });
+  spawnParticles(x, y, color);
+  bloomCount++;
+  const el = document.getElementById('bloom-count');
+  el.textContent = `${bloomCount} bloom${bloomCount !== 1 ? 's' : ''}`;
+  el.style.opacity = '0.8';
+  setTimeout(() => el.style.opacity = '0.5', 1000);
+}
+
+function redrawAll() {
+  ctx.clearRect(0, 0, W(), H());
+  for (const path of paths) {
+    drawRiver(path.points, path.color);
+  }
+  if (currentPath) {
+    drawRiver(currentPath.points, currentPath.color);
+  }
+}
+
+function animate() {
+  fxCtx.clearRect(0, 0, W(), H());
+
+  // Draw flowers
+  for (const f of flowers) {
+    f.age++;
+    drawFlower(f);
+  }
+
+  // Draw particles
+  particles = particles.filter(p => p.life > 0);
+  for (const p of particles) {
+    fxCtx.save();
+    fxCtx.globalAlpha = p.life * 0.85;
+    fxCtx.fillStyle = p.color;
+    fxCtx.beginPath();
+    fxCtx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+    fxCtx.fill();
+    fxCtx.restore();
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 0.04;
+    p.vx *= 0.97;
+    p.life -= p.decay;
+  }
+
+  animFrame = requestAnimationFrame(animate);
+}
+
+// Input handling
+function getPos(e) {
+  const r = mainCanvas.getBoundingClientRect();
+  if (e.touches) {
+    return { x: e.touches[0].clientX - r.left, y: e.touches[0].clientY - r.top };
+  }
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+
+let lastPoint = null;
+const MIN_DIST = 8;
+
+mainCanvas.addEventListener('mousedown', e => {
+  isDrawing = true;
+  const pos = getPos(e);
+  currentPath = { points: [pos], color: currentColor };
+  lastPoint = pos;
+});
+
+mainCanvas.addEventListener('mousemove', e => {
+  if (!isDrawing || !currentPath) return;
+  const pos = getPos(e);
+  if (Math.hypot(pos.x - lastPoint.x, pos.y - lastPoint.y) < MIN_DIST) return;
+  currentPath.points.push(pos);
+  lastPoint = pos;
+  checkIntersections(currentPath);
+  redrawAll();
+});
+
+mainCanvas.addEventListener('mouseup', () => {
+  if (currentPath && currentPath.points.length > 1) {
+    paths.push(currentPath);
+  }
+  currentPath = null;
+  isDrawing = false;
+  redrawAll();
+});
+
+mainCanvas.addEventListener('mouseleave', () => {
+  if (currentPath && currentPath.points.length > 1) {
+    paths.push(currentPath);
+  }
+  currentPath = null;
+  isDrawing = false;
+  redrawAll();
+});
+
+// Touch
+mainCanvas.addEventListener('touchstart', e => {
+  e.preventDefault();
+  isDrawing = true;
+  const pos = getPos(e);
+  currentPath = { points: [pos], color: currentColor };
+  lastPoint = pos;
+}, { passive: false });
+
+mainCanvas.addEventListener('touchmove', e => {
+  e.preventDefault();
+  if (!isDrawing || !currentPath) return;
+  const pos = getPos(e);
+  if (Math.hypot(pos.x - lastPoint.x, pos.y - lastPoint.y) < MIN_DIST) return;
+  currentPath.points.push(pos);
+  lastPoint = pos;
+  checkIntersections(currentPath);
+  redrawAll();
+}, { passive: false });
+
+mainCanvas.addEventListener('touchend', e => {
+  e.preventDefault();
+  if (currentPath && currentPath.points.length > 1) {
+    paths.push(currentPath);
+  }
+  currentPath = null;
+  isDrawing = false;
+  redrawAll();
+}, { passive: false });
+
+// Color picker
+document.querySelectorAll('.color-dot').forEach(dot => {
+  dot.addEventListener('click', () => {
+    document.querySelectorAll('.color-dot').forEach(d => d.classList.remove('active'));
+    dot.classList.add('active');
+    currentColor = dot.dataset.color;
+  });
+});
+
+// Clear
+document.getElementById('btn-clear').addEventListener('click', () => {
+  paths = [];
+  flowers = [];
+  particles = [];
+  bloomCount = 0;
+  currentPath = null;
+  document.getElementById('bloom-count').textContent = '0 blooms';
+  ctx.clearRect(0, 0, W(), H());
+});
+
+// Save
+document.getElementById('btn-save').addEventListener('click', () => {
+  const saveCanvas = document.createElement('canvas');
+  saveCanvas.width = W(); saveCanvas.height = H();
+  const sc = saveCanvas.getContext('2d');
+  sc.drawImage(bgCanvas, 0, 0);
+  sc.drawImage(mainCanvas, 0, 0);
+  sc.drawImage(fxCanvas, 0, 0);
+  const link = document.createElement('a');
+  link.download = 'bloom-garden.png';
+  link.href = saveCanvas.toDataURL();
+  link.click();
+});
+
+window.addEventListener('resize', () => {
+  resize();
+  redrawAll();
+});
+
+resize();
+animate();
+</script>
+</body>
+</html>
